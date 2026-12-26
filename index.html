@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lantern Arc — Projectile Laboratory</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>Lantern Arc</h1>
+    <p>Projectile motion laboratory. Launch, measure, compare with theory. Stays in this browser.</p>
+  </header>
+
+  <main>
+    <section class="panel">
+      <h2>Launch</h2>
+      <div class="control">
+        <label for="angle">Angle</label>
+        <input type="range" id="angle" min="0" max="90" step="1" value="45">
+        <div class="value"><span>0°</span><strong id="angle-val">45°</strong><span>90°</span></div>
+      </div>
+      <div class="control">
+        <label for="speed">Speed</label>
+        <input type="range" id="speed" min="5" max="40" step="0.5" value="20">
+        <div class="value"><span>5</span><strong id="speed-val">20 m/s</strong><span>40</span></div>
+      </div>
+      <div class="control">
+        <label for="gravity">Gravity</label>
+        <input type="range" id="gravity" min="1" max="20" step="0.1" value="9.8">
+        <div class="value"><span>1</span><strong id="gravity-val">9.8 m/s²</strong><span>20</span></div>
+      </div>
+      <div class="buttons">
+        <button id="launch">Launch</button>
+        <button id="reset" class="secondary">Reset</button>
+      </div>
+    </section>
+
+    <div class="canvas-wrap">
+      <canvas id="bench" width="800" height="480"></canvas>
+    </div>
+
+    <section class="panel stats">
+      <h2>Flight</h2>
+      <div class="stat-row"><span>Range</span><span id="range">—</span></div>
+      <div class="stat-row"><span>Max height</span><span id="height">—</span></div>
+      <div class="stat-row"><span>Time of flight</span><span id="time">—</span></div>
+      <div class="stat-row"><span>Landing speed</span><span id="land">—</span></div>
+      <div class="theory">
+        Theory (no air resistance)<br>
+        Range <strong id="th-range">—</strong><br>
+        Height <strong id="th-height">—</strong><br>
+        Time <strong id="th-time">—</strong>
+      </div>
+    </section>
+  </main>
+
+  <footer>Lantern Arc · local only · no account</footer>
+
+  <script>
+    const canvas = document.getElementById('bench');
+    const ctx = canvas.getContext('2d');
+    const angleEl = document.getElementById('angle');
+    const speedEl = document.getElementById('speed');
+    const gravityEl = document.getElementById('gravity');
+    const angleVal = document.getElementById('angle-val');
+    const speedVal = document.getElementById('speed-val');
+    const gravityVal = document.getElementById('gravity-val');
+    const rangeEl = document.getElementById('range');
+    const heightEl = document.getElementById('height');
+    const timeEl = document.getElementById('time');
+    const landEl = document.getElementById('land');
+    const thRange = document.getElementById('th-range');
+    const thHeight = document.getElementById('th-height');
+    const thTime = document.getElementById('th-time');
+
+    const SCALE = 8; // pixels per metre
+    const GROUND_Y = 420;
+    const ORIGIN_X = 60;
+
+    let animId = null;
+    let flying = false;
+    let ball = null;
+
+    function loadSettings() {
+      try {
+        const s = JSON.parse(localStorage.getItem('lantern-arc') || '{}');
+        if (s.angle != null) angleEl.value = s.angle;
+        if (s.speed != null) speedEl.value = s.speed;
+        if (s.gravity != null) gravityEl.value = s.gravity;
+      } catch (e) {}
+      updateLabels();
+      updateTheory();
+    }
+
+    function saveSettings() {
+      const s = {
+        angle: +angleEl.value,
+        speed: +speedEl.value,
+        gravity: +gravityEl.value
+      };
+      localStorage.setItem('lantern-arc', JSON.stringify(s));
+    }
+
+    function updateLabels() {
+      angleVal.textContent = angleEl.value + '°';
+      speedVal.textContent = (+speedEl.value).toFixed(1) + ' m/s';
+      gravityVal.textContent = (+gravityEl.value).toFixed(1) + ' m/s²';
+    }
+
+    function theory(v, thetaDeg, g) {
+      const theta = thetaDeg * Math.PI / 180;
+      const range = (v * v * Math.sin(2 * theta)) / g;
+      const height = (v * v * Math.sin(theta) * Math.sin(theta)) / (2 * g);
+      const time = (2 * v * Math.sin(theta)) / g;
+      return { range, height, time };
+    }
+
+    function updateTheory() {
+      const t = theory(+speedEl.value, +angleEl.value, +gravityEl.value);
+      thRange.textContent = t.range.toFixed(2) + ' m';
+      thHeight.textContent = t.height.toFixed(2) + ' m';
+      thTime.textContent = t.time.toFixed(2) + ' s';
+    }
+
+    function drawBackground() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      // ground
+      ctx.fillStyle = '#a8a29e';
+      ctx.fillRect(0, GROUND_Y, canvas.width, canvas.height - GROUND_Y);
+      ctx.strokeStyle = '#78716c';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, GROUND_Y);
+      ctx.lineTo(canvas.width, GROUND_Y);
+      ctx.stroke();
+      // launcher base
+      ctx.fillStyle = '#44403c';
+      ctx.fillRect(ORIGIN_X - 12, GROUND_Y - 8, 24, 8);
+      // angle indicator
+      const ang = +angleEl.value * Math.PI / 180;
+      ctx.strokeStyle = '#0f766e';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(ORIGIN_X, GROUND_Y);
+      ctx.lineTo(ORIGIN_X + Math.cos(ang) * 50, GROUND_Y - Math.sin(ang) * 50);
+      ctx.stroke();
+      // scale marks
+      ctx.fillStyle = '#57534e';
+      ctx.font = '12px system-ui';
+      for (let m = 10; m <= 90; m += 10) {
+        const x = ORIGIN_X + m * SCALE;
+        if (x > canvas.width - 20) break;
+        ctx.fillText(m + ' m', x - 10, GROUND_Y + 18);
+        ctx.beginPath();
+        ctx.moveTo(x, GROUND_Y);
+        ctx.lineTo(x, GROUND_Y + 6);
+        ctx.strokeStyle = '#78716c';
+        ctx.stroke();
+      }
+    }
+
+    function drawBall(x, y) {
+      ctx.fillStyle = '#c2410c';
+      ctx.beginPath();
+      ctx.arc(x, y, 8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#9a3412';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    function launch() {
+      if (flying) return;
+      const v = +speedEl.value;
+      const theta = +angleEl.value * Math.PI / 180;
+      const g = +gravityEl.value;
+      const vx = v * Math.cos(theta);
+      const vy = v * Math.sin(theta);
+      ball = { x: ORIGIN_X, y: GROUND_Y, vx, vy, t: 0, path: [] };
+      flying = true;
+      rangeEl.textContent = '—';
+      heightEl.textContent = '—';
+      timeEl.textContent = '—';
+      landEl.textContent = '—';
+      saveSettings();
+      animate();
+    }
+
+    function animate() {
+      if (!flying || !ball) return;
+      const g = +gravityEl.value;
+      const dt = 1 / 60;
+      ball.t += dt;
+      ball.vy -= g * dt;
+      ball.x += ball.vx * dt * SCALE;
+      ball.y -= ball.vy * dt * SCALE;
+      ball.path.push({ x: ball.x, y: ball.y });
+
+      drawBackground();
+      // path
+      if (ball.path.length > 1) {
+        ctx.strokeStyle = '#0369a1';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(ball.path[0].x, ball.path[0].y);
+        for (let p of ball.path) ctx.lineTo(p.x, p.y);
+        ctx.stroke();
+      }
+      drawBall(ball.x, ball.y);
+
+      // check landing
+      if (ball.y >= GROUND_Y && ball.t > 0.05) {
+        flying = false;
+        const rangeM = (ball.x - ORIGIN_X) / SCALE;
+        const maxH = Math.max(...ball.path.map(p => (GROUND_Y - p.y) / SCALE), 0);
+        const landSpeed = Math.hypot(ball.vx, ball.vy);
+        rangeEl.textContent = rangeM.toFixed(2) + ' m';
+        heightEl.textContent = maxH.toFixed(2) + ' m';
+        timeEl.textContent = ball.t.toFixed(2) + ' s';
+        landEl.textContent = landSpeed.toFixed(2) + ' m/s';
+        cancelAnimationFrame(animId);
+        return;
+      }
+      // out of bounds
+      if (ball.x > canvas.width + 20 || ball.y < -50) {
+        flying = false;
+        cancelAnimationFrame(animId);
+        return;
+      }
+      animId = requestAnimationFrame(animate);
+    }
+
+    function reset() {
+      if (animId) cancelAnimationFrame(animId);
+      flying = false;
+      ball = null;
+      drawBackground();
+      rangeEl.textContent = '—';
+      heightEl.textContent = '—';
+      timeEl.textContent = '—';
+      landEl.textContent = '—';
+    }
+
+    angleEl.addEventListener('input', () => { updateLabels(); updateTheory(); if (!flying) drawBackground(); });
+    speedEl.addEventListener('input', () => { updateLabels(); updateTheory(); });
+    gravityEl.addEventListener('input', () => { updateLabels(); updateTheory(); });
+    document.getElementById('launch').addEventListener('click', launch);
+    document.getElementById('reset').addEventListener('click', reset);
+
+    loadSettings();
+    drawBackground();
+  </script>
+</body>
+</html>
